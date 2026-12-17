@@ -1,3 +1,4 @@
+import { createHash, timingSafeEqual } from "node:crypto";
 import express from "express";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
@@ -2203,6 +2204,23 @@ app.use((req, res, next) => {
     ].join(", ")
   );
   if (req.method === "OPTIONS") return res.status(204).end();
+  next();
+});
+
+// Require a separate client credential at the public MCP boundary.
+// The Railway health check remains unauthenticated and reports no configuration.
+const clientToken = (process.env.MCP_CLIENT_TOKEN || "").trim();
+const clientDigest = clientToken.length >= 32 ? createHash("sha256").update(clientToken).digest() : null;
+app.use((req, res, next) => {
+  if (req.path === "/health" && (req.method === "GET" || req.method === "HEAD")) {
+    return res.json({ ok: true, service: "linjian-public-mcp" });
+  }
+  if (!clientDigest) return res.status(503).json({ ok: false, error: "MCP client authentication is not configured" });
+  const supplied = /^Bearer ([^\s]+)$/i.exec(req.get("authorization") || "")?.[1];
+  if (!supplied || !timingSafeEqual(clientDigest, createHash("sha256").update(supplied).digest())) {
+    res.set("WWW-Authenticate", "Bearer");
+    return res.status(401).json({ ok: false, error: "Unauthorized" });
+  }
   next();
 });
 
