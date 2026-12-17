@@ -2209,15 +2209,17 @@ app.use((req, res, next) => {
 
 // Require a separate client credential at the public MCP boundary.
 // The Railway health check remains unauthenticated and reports no configuration.
-const clientToken = (process.env.MCP_CLIENT_TOKEN || "").trim();
-const clientDigest = clientToken.length >= 32 ? createHash("sha256").update(clientToken).digest() : null;
+const clientDigests = [process.env.MCP_CLIENT_TOKEN, process.env.MCP_CHATGPT_TOKEN]
+  .map((value) => (value || "").trim())
+  .filter((value) => value.length >= 32)
+  .map((value) => createHash("sha256").update(value).digest());
 app.use((req, res, next) => {
   if (req.path === "/health" && (req.method === "GET" || req.method === "HEAD")) {
     return res.json({ ok: true, service: "linjian-public-mcp" });
   }
-  if (!clientDigest) return res.status(503).json({ ok: false, error: "MCP client authentication is not configured" });
+  if (!clientDigests.length) return res.status(503).json({ ok: false, error: "MCP client authentication is not configured" });
   const supplied = /^Bearer ([^\s]+)$/i.exec(req.get("authorization") || "")?.[1];
-  if (!supplied || !timingSafeEqual(clientDigest, createHash("sha256").update(supplied).digest())) {
+  if (!supplied || !clientDigests.some((digest) => timingSafeEqual(digest, createHash("sha256").update(supplied).digest()))) {
     res.set("WWW-Authenticate", "Bearer");
     return res.status(401).json({ ok: false, error: "Unauthorized" });
   }
